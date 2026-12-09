@@ -16,6 +16,30 @@
     });
     text = text.replace(/(`+)([^\n]*?)\1/g, match => protect(match));
     text = text.replace(/!\[[^\]\n]*\]\(<[^>\n]*>\)/g, match => protect(match));
+    // A vertical bar within table math must be escaped for Markdown before
+    // Obsidian hands the cell to MathJax. Preserve already escaped pipes.
+    const lines = text.split('\n');
+    const tableLines = new Set();
+    function separator(line) {
+      let columns = line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|');
+      return columns.length >= 2 && columns.every(column => /^\s*:?-{2,}:?\s*$/.test(column));
+    }
+    for (let i = 1; i < lines.length; i++) {
+      if (!separator(lines[i]) || !lines[i - 1].includes('|')) continue;
+      tableLines.add(i - 1);
+      for (let j = i + 1; j < lines.length && lines[j].trim() && lines[j].includes('|'); j++) tableLines.add(j);
+    }
+    for (const index of tableLines) {
+      // Some sources copy Markdown-escaped LaTeX delimiters as two slashes.
+      lines[index] = lines[index].replace(/\\\\\(([^\n]*?)\\\\\)/g, (_, math) => '\\(' + math + '\\)');
+      lines[index] = lines[index].replace(/\\\([^\n]*?\\\)|\$\$[^\n]*?\$\$|\$(?!\$)[^\n]*?\$/g,
+        math => math.replace(/\\_(?=\{)/g, '_')
+          // A bar between two arguments is a conditional bar; sources may
+          // repeatedly escape it while copying. Keep paired norm bars intact.
+          .replace(/([A-Za-z0-9}])(\\*)\|(?=\\*[A-Za-z0-9{])/g, '$1\\|')
+          .replace(/(\\*)\|/g, (_, slashes) => slashes + (slashes.length % 2 ? '' : '\\') + '|'));
+    }
+    text = lines.join('\n');
     // Obsidian expects display-math delimiters on their own lines.
     text = text.replace(/(?<!\\)\$\$([\s\S]*?)(?<!\\)\$\$/g, (match, math, offset, source) => {
       const start = source.lastIndexOf('\n', offset - 1) + 1;
@@ -50,7 +74,7 @@
       const display = node.matches('.katex-display, .MathJax_Display, [data-display="block"]') || (math && math.getAttribute('display') === 'block');
       return display ? '\n\n$$\n' + value.trim() + '\n$$\n\n' : '$' + value.trim() + '$';
     }
-    function cell(node) { return clean(Array.from(node.childNodes).map(n => render(n)).join('')).replace(/\|/g, '\\|'); }
+    function cell(node) { return clean(Array.from(node.childNodes).map(n => render(n)).join('')).replace(/(\\*)\|/g, (_, slashes) => slashes + (slashes.length % 2 ? '' : '\\') + '|'); }
     function table(node) {
       const rows = Array.from(node.querySelectorAll('tr')).filter(row => !hidden(row)).map(row => Array.from(row.children).filter(c => /^(TD|TH)$/.test(c.tagName) && !hidden(c)).map(cell)).filter(r => r.length);
       if (!rows.length) return '';

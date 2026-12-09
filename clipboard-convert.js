@@ -34,8 +34,8 @@ function convert(data) {
   const pending = [];
   let unavailable = 0;
   for (const node of nodes) {
-    const src = node.getAttribute('src') || '';
-    if (/^https?:\/\//i.test(src)) {
+    const src = (node.getAttribute('src') || node.getAttribute('data-src') || '').trim();
+    if (/^(https?:)?\/\//i.test(src)) {
       if (nodes.length === 1 && bitmap) pending.push({ node, image: bitmap });
       continue;
     }

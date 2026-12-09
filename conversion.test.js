@@ -7,6 +7,47 @@ assert.equal(convertText('$$\n\\begin{aligned}x&=1\\end{aligned}\n$$'), '$$\n\\b
 assert.equal(convertText('\\begin{align}\na&=b\n\\end{align}'), '$$\n\\begin{align}\na&=b\n\\end{align}\n$$');
 assert.equal(convertText('| 变量 | 公式 |\n| --- | --- |\n| x | \\(x^2\\) |'), '| 变量 | 公式 |\n| --- | --- |\n| x | $x^2$ |');
 assert.equal(convertText('| 变量 | 公式 |\n| --- | --- |\n| x | $$x^2$$ |\n| y | $y^2$ |'), '| 变量 | 公式 |\n| --- | --- |\n| x | $x^2$ |\n| y | $y^2$ |');
+const yuanbaoTable = String.raw`| 符号 | 名字 | 是什么 |
+| --- | --- | --- |
+| \(R(c|\mathbf{x})\) | **条件风险** | 给定样本 \(\mathbf{x}\)，你猜 \(c\) 时的**平均损失** |
+| \(R_{\text{exp}}\) | **期望风险** | 所有可能样本上的条件风险的**加权平均** |`;
+const convertedTable = convertText(yuanbaoTable);
+assert.match(convertedTable, /\$R\(c\\\|\\mathbf\{x\}\)\$/);
+assert.match(convertedTable, /\$R_\{\\text\{exp\}\}\$/);
+function cells(row) { return row.replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(x => x.trim()); }
+assert.deepEqual(convertedTable.split('\n').map(row => cells(row).length), [3, 3, 3, 3]);
+assert.equal(convertText(convertedTable), convertedTable);
+const escapedYuanbao = String.raw`| 符号 | 名字 | 是什么 |
+| --- | --- | --- |
+| \\(R(c\\\|\mathbf{x})\\) | **条件风险** | 给定样本 \\(\mathbf{x}\\)，你猜 \\(c\\) 时的**平均损失** |
+| \\(R\_{\text{exp}}\\) | **期望风险** | 条件风险的**加权平均** |`;
+const escapedResult = convertText(escapedYuanbao);
+assert.ok(escapedResult.includes(String.raw`$R(c\|\mathbf{x})$`));
+assert.ok(escapedResult.includes(String.raw`$R_{\text{exp}}$`));
+assert.ok(escapedResult.includes(String.raw`给定样本 $\mathbf{x}$，你猜 $c$`));
+assert.deepEqual(escapedResult.split('\n').map(row => (row.match(/(?<!\\)\|/g) || []).length), [4, 4, 4, 4]);
+assert.equal(convertText(String.raw`| A | B |
+| --- | --- |
+| $P(A\|B)$ | 值 |`), String.raw`| A | B |
+| --- | --- |
+| $P(A\|B)$ | 值 |`);
+assert.equal(convertText(String.raw`| A | B |
+| --- | --- |
+| $P(A\\|B)$ | 值 |`), String.raw`| A | B |
+| --- | --- |
+| $P(A\|B)$ | 值 |`);
+assert.equal(convertText(String.raw`| A | B |
+| --- | --- |
+| $P(A\\\|B)$ | 值 |`), String.raw`| A | B |
+| --- | --- |
+| $P(A\|B)$ | 值 |`);
+assert.equal(convertText(String.raw`| 公式 | 含义 |
+| --- | --- |
+| $\\\|x\\\|$ | 范数 |`), String.raw`| 公式 | 含义 |
+| --- | --- |
+| $\\\|x\\\|$ | 范数 |`);
+assert.equal(convertText(String.raw`正文 $P(A|B)$`), String.raw`正文 $P(A|B)$`);
+assert.equal(convertText('```\n| A | B |\n| -- | -- |\n| $P(A|B)$ | 值 |\n```'), '```\n| A | B |\n| -- | -- |\n| $P(A|B)$ | 值 |\n```');
 const mathExample = '理想目标：\n$$f^* = \\arg\\min_{f \\in \\mathcal{F}} R(f)$$\n找到假设空间 $\\mathcal{F}$ 中期望风险最小的模型。\n实际能做到的：\n$$\\widehat{f} = \\arg\\min_{f \\in \\mathcal{F}} \\widehat{R}_D(f)$$';
 const mathExpected = '理想目标：\n\n$$\nf^* = \\arg\\min_{f \\in \\mathcal{F}} R(f)\n$$\n\n找到假设空间 $\\mathcal{F}$ 中期望风险最小的模型。\n实际能做到的：\n\n$$\n\\widehat{f} = \\arg\\min_{f \\in \\mathcal{F}} \\widehat{R}_D(f)\n$$';
 assert.equal(convertText(mathExample), mathExpected);
@@ -21,6 +62,9 @@ global.DOMParser = class {
 assert.equal(convertHtml('<p>无关前文</p><!--StartFragment--><p>中文 \\(x^2\\)</p><!--EndFragment--><p>无关后文</p>', ''), '中文 $x^2$');
 assert.equal(convertHtml('<p aria-hidden="true">隐藏副本</p><p style="display:none">重复内容</p><p>正常中文</p>', ''), '正常中文');
 assert.equal(convertHtml('<table><tr><th>变量</th><th>公式</th></tr><tr><td>半径</td><td><span class="katex"><math><semantics><annotation encoding="application/x-tex">\\pi r^2</annotation></semantics></math></span></td></tr></table>', ''), '| 变量 | 公式 |\n| --- | --- |\n| 半径 | $\\pi r^2$ |');
+assert.equal(convertHtml(String.raw`<table><tr><th>符号</th><th>名字</th></tr><tr><td><span class="katex"><math><annotation encoding="application/x-tex">R(c|\mathbf{x})</annotation></math></span></td><td>条件风险</td></tr></table>`, ''), String.raw`| 符号 | 名字 |
+| --- | --- |
+| $R(c\|\mathbf{x})$ | 条件风险 |`);
 assert.equal(convertHtml('<p>理想目标：</p><pre><code>$$f^* = \\arg\\min_{f \\in \\mathcal{F}} R(f)$$</code></pre><p>找到假设空间 <span class="katex"><math><semantics><annotation encoding="application/x-tex">\\mathcal{F}</annotation></semantics></math></span> 中期望风险最小的模型。</p><p>实际能做到的：</p><pre><code>$$\\widehat{f} = \\arg\\min_{f \\in \\mathcal{F}} \\widehat{R}_D(f)$$</code></pre>', ''), mathExpected.replace('模型。\n实际', '模型。\n\n实际'));
 assert.equal(convertHtml('<pre><code class="language-javascript">$$x$$</code></pre>', ''), '```javascript\n$$x$$\n```');
 assert.equal(convertHtml('<pre><code>const x = 1;</code></pre>', ''), '```\nconst x = 1;\n```');
