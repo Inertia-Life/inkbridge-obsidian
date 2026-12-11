@@ -1,4 +1,4 @@
-Add-Type -AssemblyName System.Windows.Forms
+﻿Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Web.Extensions
 $code = @'
@@ -8,8 +8,80 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
+
+public static class HeadingLevels {
+  public static bool TryShift(string source, int offset, out string result) {
+    var lines = source.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+    string fence = null; bool math = false;
+    for (int i = 0; i < lines.Length; i++) {
+      var f = Regex.Match(lines[i], @"^\s{0,3}(`{3,}|~{3,})");
+      if (f.Success) {
+        string mark = f.Groups[1].Value;
+        if (fence == null && !math) fence = mark;
+        else if (fence != null && mark[0] == fence[0] && mark.Length >= fence.Length) fence = null;
+        continue;
+      }
+      if (fence != null) continue;
+      if (Regex.IsMatch(lines[i], @"^\s*\$\$\s*$")) { math = !math; continue; }
+      if (math) continue;
+      var h = Regex.Match(lines[i], @"^( {0,3}(?:>\s?)*)(#{1,6})(\s+|$)");
+      if (!h.Success) continue;
+      int level = h.Groups[2].Length + offset;
+      if (level < 1 || level > 6) { result = source; return false; }
+      lines[i] = h.Groups[1].Value + new string('#', level) + lines[i].Substring(h.Groups[1].Length + h.Groups[2].Length);
+    }
+    result = String.Join("\n", lines); return true;
+  }
+}
+
+public class HeadingPanel : Form {
+  [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+  readonly NumericUpDown parentLevel = new NumericUpDown();
+  readonly Label status = new Label();
+  readonly Label adjustment = new Label();
+  string original; uint sequence; int extra; bool setting;
+  protected override bool ShowWithoutActivation { get { return true; } }
+  public HeadingPanel() {
+    Text = "墨桥 · 标题层级"; Width = 335; Height = 184; FormBorderStyle = FormBorderStyle.FixedToolWindow;
+    StartPosition = FormStartPosition.Manual; TopMost = true; ShowInTaskbar = false;
+    var area = Screen.PrimaryScreen.WorkingArea; Location = new System.Drawing.Point(area.Right - Width - 18, area.Bottom - Height - 18);
+    var label = new Label { Text = "放在第几级标题下：", Left = 15, Top = 18, AutoSize = true };
+    parentLevel.Left = 150; parentLevel.Top = 14; parentLevel.Width = 58; parentLevel.Minimum = 0; parentLevel.Maximum = 5;
+    var minus = new Button { Text = "−1 级", Left = 15, Top = 52, Width = 75, Height = 30 };
+    var plus = new Button { Text = "+1 级", Left = 95, Top = 52, Width = 75, Height = 30 };
+    adjustment.Left = 180; adjustment.Top = 60; adjustment.AutoSize = true;
+    status.Left = 15; status.Top = 95; status.Width = 290; status.Height = 43;
+    Controls.AddRange(new Control[] { label, parentLevel, minus, plus, adjustment, status });
+    parentLevel.ValueChanged += (s,e) => { if (!setting && original != null) Apply(); };
+    minus.Click += (s,e) => { extra--; if (!Apply()) extra++; };
+    plus.Click += (s,e) => { extra++; if (!Apply()) extra--; };
+    FormClosing += (s,e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); } };
+  }
+  public void SetContent(string text, uint clipboardSequence) {
+    original = text; sequence = clipboardSequence; extra = 0; setting = true; parentLevel.Value = 0; setting = false;
+    adjustment.Text = "额外调整：0"; status.Text = "0 级表示不调整，可直接粘贴。";
+  }
+  public void OpenPanel() {
+    if (original == null) { MessageBox.Show("请先选中内容，按 Ctrl + Shift + C 转换。", "墨桥"); return; }
+    if (GetClipboardSequenceNumber() != sequence) { status.Text = "剪贴板已变化，请重新复制内容。"; }
+    Show(); Activate();
+  }
+  bool Apply() {
+    if (original == null) return false;
+    if (GetClipboardSequenceNumber() != sequence) { status.Text = "剪贴板已变化，请重新复制内容。"; return false; }
+    string result; int offset = (int)parentLevel.Value + extra;
+    if (!HeadingLevels.TryShift(original, offset, out result)) {
+      status.Text = "标题超出 1–6 级，请减小调整。"; return false;
+    }
+    try { Clipboard.SetText(result, TextDataFormat.UnicodeText); sequence = GetClipboardSequenceNumber(); }
+    catch (Exception) { status.Text = "更新剪贴板失败，请重试。"; return false; }
+    adjustment.Text = "额外调整：" + (extra > 0 ? "+" : "") + extra;
+    status.Text = "已更新，返回 Obsidian 粘贴。"; return true;
+  }
+}
 
 public class InkBridgeHotkey : NativeWindow, IDisposable {
   [DllImport("user32.dll", SetLastError=true)] static extern bool RegisterHotKey(IntPtr h, int id, uint modifiers, uint key);
@@ -29,11 +101,14 @@ public class InkBridgeHotkey : NativeWindow, IDisposable {
   readonly System.Drawing.Icon customIcon;
   readonly System.Windows.Forms.Timer timer;
   readonly string script;
+  readonly HeadingPanel headingPanel;
   int stage, ticks;
   uint previous;
   bool registered;
+  bool adjustRegistered;
   public InkBridgeHotkey(string directory) {
     script = Path.Combine(directory, "clipboard-convert.js");
+    headingPanel = new HeadingPanel();
     CreateHandle(new CreateParams());
     tray = new NotifyIcon();
     string iconPath = Path.Combine(directory, "app-icon.ico");
@@ -53,8 +128,10 @@ public class InkBridgeHotkey : NativeWindow, IDisposable {
       MessageBox.Show("Ctrl + Shift + C \u5df2\u88ab\u5176\u4ed6\u8f6f\u4ef6\u5360\u7528\uff0c\u8bf7\u5173\u95ed\u5360\u7528\u8be5\u5feb\u6377\u952e\u7684\u8f6f\u4ef6\u540e\u91cd\u8bd5\u3002", "\u58a8\u6865");
       return;
     }
+    adjustRegistered = RegisterHotKey(Handle, 2, 0x0002 | 0x0004 | 0x4000, 0x56);
     tray.Visible = true;
-    Tip("\u5df2\u542f\u52a8\uff1a\u9009\u4e2d\u5185\u5bb9\u540e\u6309 Ctrl + Shift + C\uff0c\u518d\u6309 Ctrl + V \u7c98\u8d34\u3002");
+    if (!adjustRegistered) Tip("Ctrl + Shift + V 已被占用，标题浮窗暂不可用；复制功能仍可使用。");
+    else Tip("\u5df2\u542f\u52a8\uff1a\u9009\u4e2d\u5185\u5bb9\u540e\u6309 Ctrl + Shift + C\uff0c\u518d\u6309 Ctrl + V \u7c98\u8d34\u3002");
   }
   public bool Ready { get { return registered; } }
   // CF_HTML is specified as UTF-8, regardless of the Windows ANSI code page.
@@ -121,7 +198,8 @@ public class InkBridgeHotkey : NativeWindow, IDisposable {
     }
   }
   protected override void WndProc(ref Message m) {
-    if (m.Msg == WM_HOTKEY && stage == 0) { stage = 1; ticks = 0; timer.Start(); }
+    if (m.Msg == WM_HOTKEY && m.WParam.ToInt32() == 1 && stage == 0) { stage = 1; ticks = 0; timer.Start(); }
+    else if (m.Msg == WM_HOTKEY && m.WParam.ToInt32() == 2 && stage == 0) headingPanel.OpenPanel();
     base.WndProc(ref m);
   }
   void Tick(object sender, EventArgs e) {
@@ -157,10 +235,11 @@ public class InkBridgeHotkey : NativeWindow, IDisposable {
       if (status != 0 || String.IsNullOrWhiteSpace(result)) throw new Exception(error);
       if (GetClipboardSequenceNumber() != copied) { Tip("\u526a\u8d34\u677f\u5df2\u53d8\u5316\uff0c\u672a\u8986\u76d6\u65b0\u5185\u5bb9\u3002"); return; }
       Clipboard.SetText(result, TextDataFormat.UnicodeText);
+      headingPanel.SetContent(result, GetClipboardSequenceNumber());
       Tip("\u8f6c\u6362\u5b8c\u6210\uff0c\u6309 Ctrl + V \u7c98\u8d34\u3002");
     } catch (Exception) { Tip("\u8f6c\u6362\u5931\u8d25\uff0c\u5df2\u4fdd\u7559\u539f\u590d\u5236\u5185\u5bb9\u3002"); }
   }
-  public void Dispose() { timer.Stop(); if (registered) UnregisterHotKey(Handle, 1); tray.Visible = false; tray.Dispose(); if (customIcon != null) customIcon.Dispose(); DestroyHandle(); }
+  public void Dispose() { timer.Stop(); if (registered) UnregisterHotKey(Handle, 1); if (adjustRegistered) UnregisterHotKey(Handle, 2); headingPanel.Dispose(); tray.Visible = false; tray.Dispose(); if (customIcon != null) customIcon.Dispose(); DestroyHandle(); }
 }
 '@
 Add-Type -TypeDefinition $code -ReferencedAssemblies System.Windows.Forms,System.Drawing,System.Web.Extensions

@@ -1,0 +1,35 @@
+$ErrorActionPreference = 'Stop'
+$source = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'hotkey.ps1') -Encoding utf8
+$match = [regex]::Match($source, '(?s)\$code = @''\r?\n(.*?)\r?\n''@')
+if (-not $match.Success) { throw 'Cannot find heading implementation.' }
+$test = @'
+public static class HeadingTest {
+  static void Check(bool ok) { if (!ok) throw new Exception("Heading test failed"); }
+  public static int Main() {
+    string text = "# A\n## B\n```js\n# code\n```\n$$\n# math\n$$\n> ### quoted";
+    string result;
+    Check(HeadingLevels.TryShift(text, 2, out result));
+    Check(result.Contains("### A\n#### B"));
+    Check(result.Contains("# code") && result.Contains("# math"));
+    Check(result.Contains("> ##### quoted"));
+    Check(!HeadingLevels.TryShift("###### Deep", 1, out result));
+    Check(result == "###### Deep");
+    Check(!HeadingLevels.TryShift("# A", -1, out result));
+    Check(HeadingLevels.TryShift("### A", -1, out result) && result == "## A");
+    return 0;
+  }
+}
+'@
+$base = Join-Path ([IO.Path]::GetTempPath()) ('inkbridge-heading-' + [guid]::NewGuid().ToString('N'))
+$cs = $base + '.cs'; $exe = $base + '.exe'
+try {
+  Set-Content -LiteralPath $cs -Value ($match.Groups[1].Value + "`r`n" + $test) -Encoding utf8BOM
+  $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+  & $compiler /nologo /target:exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll "/out:$exe" $cs
+  if ($LASTEXITCODE -ne 0) { throw 'Heading test compilation failed.' }
+  & $exe
+  if ($LASTEXITCODE -ne 0) { throw 'Heading test failed.' }
+  'Heading tests passed'
+} finally {
+  Remove-Item -LiteralPath $cs,$exe -Force -ErrorAction SilentlyContinue
+}
