@@ -48,14 +48,24 @@ public class SoftButton : Button {
   protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
   protected override void OnPaint(PaintEventArgs e) {
     e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+    e.Graphics.Clear(Parent != null ? Parent.BackColor : BackColor);
     using (var p = new GraphicsPath()) {
-      int r = Math.Min(14, Height / 2); int d = r * 2;
+      int r = Math.Min((int)Math.Round(14 * e.Graphics.DpiX / 96), Height / 2 - 1); int d = Math.Max(2, r * 2);
       p.AddArc(0, 0, d, d, 180, 90); p.AddArc(Width-d-1, 0, d, d, 270, 90);
       p.AddArc(Width-d-1, Height-d-1, d, d, 0, 90); p.AddArc(0, Height-d-1, d, d, 90, 90); p.CloseFigure();
       using (var brush = new SolidBrush(hover ? ControlPaint.Light(Fill, .12f) : Fill)) e.Graphics.FillPath(brush, p);
     }
     TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
     if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -5, -5));
+  }
+}
+
+public static class DisplaySetup {
+  [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  public static void EnableHighDpi() {
+    try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; } catch (EntryPointNotFoundException) { }
+    try { SetProcessDPIAware(); } catch (EntryPointNotFoundException) { }
   }
 }
 
@@ -71,39 +81,56 @@ public class HeadingPanel : Form {
   protected override bool ShowWithoutActivation { get { return true; } }
   public HeadingPanel(string directory) {
     Text = "墨桥 · 标题层级"; ClientSize = new Size(356, 272); FormBorderStyle = FormBorderStyle.None;
-    AutoScaleMode = AutoScaleMode.Dpi; BackColor = Color.FromArgb(250, 248, 252); Font = new Font("Microsoft YaHei UI", 9F);
+    AutoScaleMode = AutoScaleMode.None; BackColor = Color.FromArgb(250, 248, 252); Font = new Font("Microsoft YaHei UI", 9F);
     StartPosition = FormStartPosition.Manual; TopMost = true; ShowInTaskbar = false;
     var area = Screen.PrimaryScreen.WorkingArea; Location = new System.Drawing.Point(area.Right - Width - 18, area.Bottom - Height - 18);
     var header = new Panel { Dock = DockStyle.Top, Height = 69, BackColor = Color.FromArgb(48, 33, 64) };
     var logoBox = new PictureBox { Left = 17, Top = 15, Width = 39, Height = 39, SizeMode = PictureBoxSizeMode.Zoom };
     try { using (var image = Image.FromFile(Path.Combine(directory, "favicon.png"))) { logo = new Bitmap(image); } logoBox.Image = logo; } catch (Exception) { }
     var title = new Label { Text = "墨桥 · 标题层级", Left = 67, Top = 13, AutoSize = true, ForeColor = Color.White, BackColor = Color.Transparent, Font = new Font("Microsoft YaHei UI", 11F, FontStyle.Bold) };
-    var subtitle = new Label { Text = "让补充的内容，恰好归位", Left = 68, Top = 40, AutoSize = true, ForeColor = Color.FromArgb(205, 189, 219), BackColor = Color.Transparent, Font = new Font("Microsoft YaHei UI", 8F) };
+    var subtitle = new Label { Text = "让补充的内容，恰好归位", Left = 68, Top = 40, AutoSize = true, ForeColor = Color.FromArgb(225, 215, 233), BackColor = Color.Transparent, Font = new Font("Microsoft YaHei UI", 9F) };
     var close = new SoftButton { Text = "×", Left = 311, Top = 16, Width = 29, Height = 29, Fill = Color.FromArgb(72, 54, 90), Ink = Color.White, Font = new Font("Microsoft YaHei UI", 13F) };
     close.Click += (s,e) => Hide();
     MouseEventHandler drag = (s,e) => { if (e.Button == MouseButtons.Left) { ReleaseCapture(); SendMessage(Handle, 0xA1, 2, 0); } };
     header.MouseDown += drag; title.MouseDown += drag; subtitle.MouseDown += drag; logoBox.MouseDown += drag;
     header.Controls.AddRange(new Control[] { logoBox, title, subtitle, close });
     var label = new Label { Text = "放在第几级标题下？", Left = 19, Top = 87, AutoSize = true, ForeColor = Color.FromArgb(49, 39, 59), Font = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold) };
-    var hint = new Label { Text = "例如填 2：原一级标题变为三级", Left = 20, Top = 116, AutoSize = true, ForeColor = Color.FromArgb(116, 105, 125), Font = new Font("Microsoft YaHei UI", 8.5F) };
+    var hint = new Label { Text = "例如填 2：原一级标题变为三级", Left = 20, Top = 116, AutoSize = true, ForeColor = Color.FromArgb(86, 75, 96), Font = new Font("Microsoft YaHei UI", 9F) };
     parentLevel.Left = 271; parentLevel.Top = 89; parentLevel.Width = 62; parentLevel.Height = 31; parentLevel.Minimum = 0; parentLevel.Maximum = 5;
     parentLevel.Font = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold); parentLevel.ForeColor = Color.FromArgb(86, 55, 119); parentLevel.TextAlign = HorizontalAlignment.Center;
     var minus = new SoftButton { Text = "−  1 级", Left = 19, Top = 150, Width = 93, Height = 39, Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold) };
     var plus = new SoftButton { Text = "+  1 级", Left = 119, Top = 150, Width = 93, Height = 39, Fill = Color.FromArgb(112, 78, 148), Ink = Color.White, Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold) };
-    adjustment.Left = 222; adjustment.Top = 160; adjustment.AutoSize = true; adjustment.ForeColor = Color.FromArgb(116, 105, 125); adjustment.Font = new Font("Microsoft YaHei UI", 8F);
+    adjustment.Left = 222; adjustment.Top = 160; adjustment.AutoSize = true; adjustment.ForeColor = Color.FromArgb(86, 75, 96); adjustment.Font = new Font("Microsoft YaHei UI", 9F);
     status.Left = 20; status.Top = 207; status.Width = 318; status.Height = 44; status.ForeColor = Color.FromArgb(86, 70, 101); status.Font = new Font("Microsoft YaHei UI", 9F);
     Controls.AddRange(new Control[] { header, label, hint, parentLevel, minus, plus, adjustment, status });
+    float scale; using (var graphics = Graphics.FromHwnd(IntPtr.Zero)) { scale = graphics.DpiX / 96F; }
+    if (Math.Abs(scale - 1F) > 0.01F) {
+      ScaleChildrenForDpi(this, scale);
+      ClientSize = new Size((int)Math.Round(356 * scale), (int)Math.Round(272 * scale));
+      Location = new Point(area.Right - Width - 18, area.Bottom - Height - 18);
+    }
     UpdateRoundRegion();
     parentLevel.ValueChanged += (s,e) => { if (!setting && original != null) Apply(); };
     minus.Click += (s,e) => { extra--; if (!Apply()) extra++; };
     plus.Click += (s,e) => { extra++; if (!Apply()) extra--; };
     FormClosing += (s,e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); } };
   }
+  static void ScaleChildrenForDpi(Control parent, float factor) {
+    foreach (Control child in parent.Controls) {
+      int x = (int)Math.Round(child.Left * factor), y = (int)Math.Round(child.Top * factor);
+      if (child.AutoSize) child.SetBounds(x, y, 0, 0, BoundsSpecified.Location);
+      else child.SetBounds(x, y, (int)Math.Round(child.Width * factor), (int)Math.Round(child.Height * factor));
+      if (child is Panel) ScaleChildrenForDpi(child, factor);
+    }
+  }
   protected override void OnResize(EventArgs e) { base.OnResize(e); UpdateRoundRegion(); }
+  protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); UpdateRoundRegion(); }
   void UpdateRoundRegion() {
-    if (Width < 32 || Height < 32) return;
+    if (!IsHandleCreated || Width < 32 || Height < 32) return;
     using (var shape = new GraphicsPath()) {
-      int d = 28; shape.AddArc(0,0,d,d,180,90); shape.AddArc(Width-d-1,0,d,d,270,90); shape.AddArc(Width-d-1,Height-d-1,d,d,0,90); shape.AddArc(0,Height-d-1,d,d,90,90); shape.CloseFigure();
+      int d; using (var graphics = CreateGraphics()) { d = Math.Max(28, (int)Math.Round(28 * graphics.DpiX / 96)); }
+      d = Math.Min(d, Math.Min(Width-1, Height-1));
+      shape.AddArc(0,0,d,d,180,90); shape.AddArc(Width-d-1,0,d,d,270,90); shape.AddArc(Width-d-1,Height-d-1,d,d,0,90); shape.AddArc(0,Height-d-1,d,d,90,90); shape.CloseFigure();
       var previous = Region; Region = new Region(shape); if (previous != null) previous.Dispose();
     }
   }
@@ -291,6 +318,7 @@ public class InkBridgeHotkey : NativeWindow, IDisposable {
 }
 '@
 Add-Type -TypeDefinition $code -ReferencedAssemblies System.Windows.Forms,System.Drawing,System.Web.Extensions
+[DisplaySetup]::EnableHighDpi()
 $created = $false
 $mutex = New-Object System.Threading.Mutex($true, 'InkBridgeHotkey', [ref]$created)
 if (-not $created) { [System.Windows.Forms.MessageBox]::Show('Ink Bridge is already running.') | Out-Null; return }
