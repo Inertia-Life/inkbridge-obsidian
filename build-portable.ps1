@@ -62,6 +62,7 @@ public static class AutoStart {
 }
 public static class Program {
   [STAThread] public static int Main(string[] args) {
+    DisplaySetup.EnableHighDpi();
     string dir = AppDomain.CurrentDomain.BaseDirectory;
     bool background = Array.IndexOf(args, "--background") >= 0;
     if (args.Length > 0 && args[0] == "--self-test") {
