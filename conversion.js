@@ -78,7 +78,9 @@
       return '\n\n' + protect('$$\n' + safeDisplayMath(math) + '\n$$') + '\n\n';
     });
     text = text.replace(/(?<!\\)\$(?!\$)(?:\\.|[^$\n])+?(?<!\\)\$/g, match => protect(match));
-    text = text.replace(/\\\[([\s\S]*?)\\\]/g, (_, math) => '\n\n$$\n' + safeDisplayMath(math) + '\n$$\n\n');
+    // Protect newly created display blocks from the later bare-environment
+    // pass, otherwise an aligned environment receives a second $$ wrapper.
+    text = text.replace(/\\\[([\s\S]*?)\\\]/g, (_, math) => '\n\n' + protect('$$\n' + safeDisplayMath(math) + '\n$$') + '\n\n');
     text = text.replace(/\\\(([^\n]*?)\\\)/g, (_, math) => '$' + math.trim() + '$');
     text = text.replace(/(^|\n)[ \t]*(\\begin\{(align\*?|aligned|equation\*?|gather\*?|multline\*?)\}[\s\S]*?\\end\{\3\})[ \t]*(?=\n|$)/g,
       (_, prefix, math) => prefix + '$$\n' + math.trim() + '\n$$');

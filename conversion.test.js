@@ -1,5 +1,21 @@
 const assert = require('node:assert/strict');
 const { convertText, convertHtml } = require('./conversion.js');
+const bracketAligned = String.raw`得到：
+\[
+\begin{aligned}
+\ell(\boldsymbol\mu,\boldsymbol\Sigma)
+={}&-\frac{ND}{2}\ln(2\pi)
+-\frac N2\ln|\boldsymbol\Sigma|\\
+&-\frac12\sum_{i=1}^{N}(\mathbf{x}_i-\boldsymbol\mu)^T
+\end{aligned}
+\]
+其中第一项与待估计参数无关。`;
+const bracketResult = convertText(bracketAligned);
+assert.equal((bracketResult.match(/\$\$/g) || []).length, 2);
+assert.ok(bracketResult.includes(String.raw`\begin{aligned}`));
+assert.ok(bracketResult.includes(String.raw`\sum_{i=1}`));
+assert.equal(convertText(bracketResult), bracketResult);
+assert.ok(bracketResult.includes('其中第一项与待估计参数无关。'));
 const imageAfterMath = '$$\nx^2\n$$![[图片.png]]\n\n## 后续标题';
 assert.equal(convertText(imageAfterMath), '$$\nx^2\n$$\n\n![[图片.png]]\n\n## 后续标题');
 assert.equal(convertText('```\n' + imageAfterMath + '\n```'), '```\n' + imageAfterMath + '\n```');
@@ -107,6 +123,11 @@ const { DOMParser } = require('linkedom');
 global.DOMParser = class {
   parseFromString(html) { return new DOMParser().parseFromString('<html><body>' + html + '</body></html>', 'text/html'); }
 };
+const copiedHtml = '<div>' + bracketAligned.replace(/\n/g, '<br>') + '</div>';
+const copiedHtmlResult = convertHtml(copiedHtml, '');
+assert.equal((copiedHtmlResult.match(/\$\$/g) || []).length, 2);
+assert.ok(copiedHtmlResult.includes(String.raw`\begin{aligned}`));
+assert.ok(copiedHtmlResult.includes('其中第一项与待估计参数无关。'));
 assert.equal(convertHtml('<p>无关前文</p><!--StartFragment--><p>中文 \\(x^2\\)</p><!--EndFragment--><p>无关后文</p>', ''), '中文 $x^2$');
 assert.equal(convertHtml('<p aria-hidden="true">隐藏副本</p><p style="display:none">重复内容</p><p>正常中文</p>', ''), '正常中文');
 assert.equal(convertHtml('<table><tr><th>变量</th><th>公式</th></tr><tr><td>半径</td><td><span class="katex"><math><semantics><annotation encoding="application/x-tex">\\pi r^2</annotation></semantics></math></span></td></tr></table>', ''), '| 变量 | 公式 |\n| --- | --- |\n| 半径 | $\\pi r^2$ |');
