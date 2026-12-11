@@ -4,6 +4,8 @@
 
 **[访问墨桥介绍与下载页面](https://inertia-life.github.io/inkbridge-obsidian/)**
 
+[近期问题与使用说明](更新说明.md)
+
 ![墨桥转换页面](docs/screenshot.png)
 
 ## 功能

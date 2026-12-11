@@ -3,7 +3,7 @@ $source = $PSScriptRoot
 $dist = Join-Path $source 'dist'
 $out = Join-Path $dist '墨桥-Windows-x64'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
-$files = @('index.html','styles.css','app.js','conversion.js','conversion.test.js','clipboard-convert.js','package.json','package-lock.json','app-icon.ico','favicon.png')
+$files = @('index.html','styles.css','app.js','conversion.js','conversion.test.js','clipboard-convert.js','package.json','package-lock.json','app-icon.ico','favicon.png','更新说明.md')
 foreach ($file in $files) { Copy-Item -LiteralPath (Join-Path $source $file) -Destination $out -Force }
 Copy-Item -LiteralPath (Join-Path $source 'node_modules') -Destination $out -Recurse -Force
 New-Item -ItemType Directory -Force -Path (Join-Path $out 'runtime') | Out-Null

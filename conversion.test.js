@@ -1,5 +1,53 @@
 const assert = require('node:assert/strict');
 const { convertText, convertHtml } = require('./conversion.js');
+const imageAfterMath = '$$\nx^2\n$$![[图片.png]]\n\n## 后续标题';
+assert.equal(convertText(imageAfterMath), '$$\nx^2\n$$\n\n![[图片.png]]\n\n## 后续标题');
+assert.equal(convertText('```\n' + imageAfterMath + '\n```'), '```\n' + imageAfterMath + '\n```');
+const doubleAligned = String.raw`得到：
+
+$$
+$$
+\begin{aligned}
+\ell(\boldsymbol\mu,\boldsymbol\Sigma)
+\={}&-\frac{ND}{2}\ln(2\pi)
+-\frac N2\ln|\boldsymbol\Sigma|\\
+&-\frac12\sum\_{i=1}^{N}(\mathbf{x}\_i-\boldsymbol\mu)
+\end{aligned}
+$$
+$$
+
+其中第一项与待估计参数无关。`;
+const alignedResult = convertText(doubleAligned);
+assert.equal((alignedResult.match(/\$\$/g) || []).length, 2);
+assert.ok(alignedResult.includes(String.raw`={}&-\frac{ND}{2}`));
+assert.ok(alignedResult.includes(String.raw`\sum_{i=1}`));
+assert.ok(alignedResult.includes(String.raw`\mathbf{x}_i`));
+assert.ok(alignedResult.includes(String.raw`\boldsymbol\Sigma|\\`));
+assert.ok(alignedResult.includes('其中第一项与待估计参数无关。'));
+assert.equal(convertText(alignedResult), alignedResult);
+assert.equal(convertText('```latex\n' + doubleAligned + '\n```'), '```latex\n' + doubleAligned + '\n```');
+const hardBreakInput = doubleAligned.split('\n').map(line => line + '\\').join('\n');
+const hardBreakResult = convertText(hardBreakInput);
+assert.equal((hardBreakResult.match(/\$\$/g) || []).length, 2);
+assert.ok(hardBreakResult.includes(String.raw`\sum_{i=1}`));
+const outlineExample = String.raw`### 第二步
+
+$$
+\ell(\mu,\sigma)
+=
+-\frac N2\ln(2\pi)
+$$
+
+### 第三步：对均值求偏导`;
+const outlineResult = convertText(outlineExample);
+assert.ok(outlineResult.includes(String.raw`\ell(\mu,\sigma)
+= -\frac N2\ln(2\pi)`));
+assert.ok(outlineResult.includes('### 第三步：对均值求偏导'));
+assert.equal(convertText(outlineResult), outlineResult);
+assert.ok(convertText(String.raw`\[a
+=
+b\]`).includes('a\n= b'));
+assert.equal(convertText('```\na\n=\nb\n```'), '```\na\n=\nb\n```');
 assert.equal(convertText('圆面积 \\(S=\\pi r^2\\)。'), '圆面积 $S=\\pi r^2$。');
 assert.equal(convertText('公式：\n\\[\nx^2 + y^2 = z^2\n\\]'), '公式：\n\n$$\nx^2 + y^2 = z^2\n$$');
 assert.equal(convertText('```latex\n\\(x\\)\n```\n\n`\\[x\\]`'), '```latex\n\\(x\\)\n```\n\n`\\[x\\]`');

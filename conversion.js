@@ -7,6 +7,12 @@
   // Leave existing code and math untouched while translating common LaTeX delimiters.
   function convertText(input) {
     let text = String(input || '').replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
+    // A line containing only '=' can be mistaken for a Markdown heading
+    // underline by Obsidian's outline, even inside display math.
+    const safeDisplayMath = math => math.trim()
+      .replace(/(?<!\\)\\_(?=[A-Za-z0-9{])/g, '_')
+      .replace(/(?<!\\)\\=(?=\{\}&|&)/g, '=')
+      .replace(/(^|\n)([ \t]*)=[ \t]*\n[ \t]*/g, '$1$2= ');
     const protectedParts = [];
     const protect = value => { const key = '\u0000' + protectedParts.length + '\u0000'; protectedParts.push(value); return key; };
     text = text.replace(/(^|\n)([ \t]*)(`{3,}|~{3,})([^\n]*)\n([\s\S]*?)\n\2\3[ \t]*(?=\n|$)/g, (match, prefix, indent, fence, language, content) => {
@@ -16,6 +22,28 @@
     });
     text = text.replace(/(`+)([^\n]*?)\1/g, match => protect(match));
     text = text.replace(/!\[[^\]\n]*\]\(<[^>\n]*>\)/g, match => protect(match));
+    // A pasted image may be attached to the closing delimiter of a block.
+    // Separate it only when a display-math block is already open.
+    let inDisplayMath = false;
+    text = text.split('\n').map(line => {
+      if (/^\s*\$\$\s*$/.test(line)) { inDisplayMath = !inDisplayMath; return line; }
+      if (inDisplayMath && /^\s*\$\$!\[\[/.test(line)) {
+        inDisplayMath = false;
+        return line.replace(/^(\s*\$\$)(!\[\[)/, '$1\n\n$2');
+      }
+      return line;
+    }).join('\n');
+    // Some copied sources wrap an aligned environment twice and add a
+    // Markdown hard-break backslash to every line. Restrict repair to that
+    // recognisable shape so separate equations and code are left alone.
+    text = text.replace(/^\$\$([\\]?)\n\$\$([\\]?)\n([\s\S]*?^\\end\{aligned\}[^\n]*\n)\$\$([\\]?)\n\$\$([\\]?)(?=\n|$)/gm,
+      (match, a, b, body, c, d) => {
+        if (!/^\\begin\{aligned\}/.test(body)) return match;
+        const hardBreaks = [a, b, c, d].every(Boolean) && body.trimEnd().split('\n').every(line => /\\$/.test(line));
+        if ([a, b, c, d].some(Boolean) && !hardBreaks) return match;
+        if (hardBreaks) body = body.replace(/\\(?=\n|$)/g, '').replace(/\\{4}(?=\n|$)/g, '\\\\');
+        return '$$\n' + body + '$$';
+      });
     // A vertical bar within table math must be escaped for Markdown before
     // Obsidian hands the cell to MathJax. Preserve already escaped pipes.
     const lines = text.split('\n');
@@ -47,10 +75,10 @@
       const line = source.slice(start, end < 0 ? source.length : end);
       const before = line.slice(0, offset - start), after = line.slice(offset - start + match.length);
       if (!match.includes('\n') && (before.includes('|') || after.includes('|'))) return protect('$' + math.trim() + '$');
-      return '\n\n' + protect('$$\n' + math.trim() + '\n$$') + '\n\n';
+      return '\n\n' + protect('$$\n' + safeDisplayMath(math) + '\n$$') + '\n\n';
     });
     text = text.replace(/(?<!\\)\$(?!\$)(?:\\.|[^$\n])+?(?<!\\)\$/g, match => protect(match));
-    text = text.replace(/\\\[([\s\S]*?)\\\]/g, (_, math) => '\n\n$$\n' + math.trim() + '\n$$\n\n');
+    text = text.replace(/\\\[([\s\S]*?)\\\]/g, (_, math) => '\n\n$$\n' + safeDisplayMath(math) + '\n$$\n\n');
     text = text.replace(/\\\(([^\n]*?)\\\)/g, (_, math) => '$' + math.trim() + '$');
     text = text.replace(/(^|\n)[ \t]*(\\begin\{(align\*?|aligned|equation\*?|gather\*?|multline\*?)\}[\s\S]*?\\end\{\3\})[ \t]*(?=\n|$)/g,
       (_, prefix, math) => prefix + '$$\n' + math.trim() + '\n$$');
