@@ -1,5 +1,34 @@
 const assert = require('node:assert/strict');
 const { convertText, convertHtml } = require('./conversion.js');
+const yuanbaoCode = `device 是干嘛的
+import torch
+
+x = torch.tensor([1, 2, 3])
+print(x.device)  # cpu
+默认情况下，张量在 CPU 上。
+#### 把张量搬到 GPU
+x = x.to('cuda')    # 或者 x.cuda()
+print(x.device)     # cuda:0
+核心规则
+x = torch.tensor([1, 2, 3]).cuda()
+y = torch.tensor([4, 5, 6])      # 默认在 cpu
+
+x + y   # 报错
+y = y.cuda()
+x + y   # 正常计算
+一句话总结`;
+const pythonOutput = convertText(yuanbaoCode);
+assert.ok(pythonOutput.includes('```python\nimport torch\n\nx = torch.tensor([1, 2, 3])\nprint(x.device)  # cpu\n```'));
+assert.ok(pythonOutput.includes('```python\nx = x.to(\'cuda\')    # 或者 x.cuda()\nprint(x.device)     # cuda:0\n```'));
+assert.ok(pythonOutput.includes('x + y   # 报错\ny = y.cuda()\nx + y   # 正常计算\n```'));
+assert.ok(pythonOutput.includes('默认情况下，张量在 CPU 上。'));
+assert.equal(convertText(pythonOutput), pythonOutput);
+const breaksSource = yuanbaoCode.split('\n').map(line => line + '\\').join('\n');
+const breaksOutput = convertText(breaksSource);
+assert.ok(breaksOutput.includes('```python\nimport torch\n\nx = torch.tensor([1, 2, 3])\nprint(x.device)  # cpu\n```'));
+assert.ok(breaksOutput.includes('x + y   # 报错\ny = y.cuda()\nx + y   # 正常计算\n```'));
+assert.equal(convertText('取 x = 1\n\nx = 1\n\n得到结果。'), '取 x = 1\n\nx = 1\n\n得到结果。');
+assert.equal(convertText('```python\nimport torch\nx = torch.tensor([1])\n```'), '```python\nimport torch\nx = torch.tensor([1])\n```');
 const bracketAligned = String.raw`得到：
 \[
 \begin{aligned}
@@ -128,6 +157,8 @@ const copiedHtmlResult = convertHtml(copiedHtml, '');
 assert.equal((copiedHtmlResult.match(/\$\$/g) || []).length, 2);
 assert.ok(copiedHtmlResult.includes(String.raw`\begin{aligned}`));
 assert.ok(copiedHtmlResult.includes('其中第一项与待估计参数无关。'));
+assert.equal(convertHtml('<p>说明</p><pre data-language="python"><code>import torch\nx = torch.tensor([1])</code></pre><p>结束</p>', ''), '说明\n\n```python\nimport torch\nx = torch.tensor([1])\n```\n\n结束');
+assert.equal(convertHtml('<p>示例 <code>x.device</code></p><code class="language-python">import torch\nprint(torch.cuda.is_available())</code>', ''), '示例 `x.device`\n\n```python\nimport torch\nprint(torch.cuda.is_available())\n```');
 assert.equal(convertHtml('<p>无关前文</p><!--StartFragment--><p>中文 \\(x^2\\)</p><!--EndFragment--><p>无关后文</p>', ''), '中文 $x^2$');
 assert.equal(convertHtml('<p aria-hidden="true">隐藏副本</p><p style="display:none">重复内容</p><p>正常中文</p>', ''), '正常中文');
 assert.equal(convertHtml('<table><tr><th>变量</th><th>公式</th></tr><tr><td>半径</td><td><span class="katex"><math><semantics><annotation encoding="application/x-tex">\\pi r^2</annotation></semantics></math></span></td></tr></table>', ''), '| 变量 | 公式 |\n| --- | --- |\n| 半径 | $\\pi r^2$ |');

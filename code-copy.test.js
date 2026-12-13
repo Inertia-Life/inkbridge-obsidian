@@ -1,0 +1,12 @@
+const assert = require('node:assert/strict');
+const {spawnSync} = require('node:child_process');
+const path = require('node:path');
+const run = data => spawnSync(process.execPath, [path.join(__dirname, 'clipboard-convert.js')], { input: JSON.stringify(data), encoding: 'utf8' });
+const plain = "为什么需要关心这个\nimport torch\n\nx = torch.tensor([1, 2, 3])\nprint(x.device)  # cpu\n默认情况下，张量在 CPU 上。";
+let result = run({ text: plain });
+assert.equal(result.status, 0, result.stderr);
+assert.ok(result.stdout.includes('```python\nimport torch\n\nx = torch.tensor([1, 2, 3])\nprint(x.device)  # cpu\n```'));
+assert.ok(result.stdout.includes('默认情况下，张量在 CPU 上。'));
+result = run({ html: '<p>说明</p><pre><code class="language-python">import torch\nprint(torch.cuda.is_available())</code></pre>', text: plain });
+assert.equal(result.status, 0, result.stderr);
+assert.ok(result.stdout.includes('```python\nimport torch\nprint(torch.cuda.is_available())\n```'));

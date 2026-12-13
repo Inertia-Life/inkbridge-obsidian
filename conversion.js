@@ -18,8 +18,42 @@
     text = text.replace(/(^|\n)([ \t]*)(`{3,}|~{3,})([^\n]*)\n([\s\S]*?)\n\2\3[ \t]*(?=\n|$)/g, (match, prefix, indent, fence, language, content) => {
       const value = content.trim();
       if (!language.trim() && (/^\$\$[\s\S]+\$\$$/.test(value) || /^\\\[[\s\S]+\\\]$/.test(value))) return prefix + '\n' + value + '\n';
-      return protect(match);
+      return prefix + protect(match.slice(prefix.length));
     });
+    // Some sources copy Python as plain text without code-block markers.
+    // Only fence runs with a recognisable Python/PyTorch signal; ambiguous
+    // prose and isolated mathematical assignments remain untouched.
+    const codeLines = text.split('\n');
+    const nonempty = codeLines.filter(line => line.trim() && !line.includes('\u0000'));
+    const oddTrailingSlash = line => { const match = line.match(/(\\+)\s*$/); return match && match[1].length % 2 === 1; };
+    const markdownBreaks = nonempty.length >= 8 && nonempty.filter(oddTrailingSlash).length / nonempty.length >= 0.8;
+    const codeLine = line => markdownBreaks && oddTrailingSlash(line) ? line.replace(/\\(\s*)$/, '$1') : line;
+    const strongPython = line => /^(?:\s*)(?:import\s+[A-Za-z_]\w*(?:\s+as\s+\w+)?|from\s+[\w.]+\s+import\s+\w+)(?:\s*#.*)?\s*$/.test(line) || /\b(?:torch\.[A-Za-z_]|print\s*\(|[A-Za-z_]\w*\.(?:cuda|cpu|to|numpy)\s*\()/.test(line);
+    const pythonLine = line => {
+      const s = line.trim();
+      if (!s || s.includes('\u0000') || /^#{1,6}\s/.test(s)) return false;
+      if (/^(?:import\s+|from\s+[\w.]+\s+import\s+)/.test(s)) return true;
+      if (/^(?:print\s*\(|torch\.[\w.]+\s*\()/.test(s)) return true;
+      if (/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?\s*=\s*(?!=).+/.test(s)) return true;
+      if (/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?\s*\([^\n]*\)\s*(?:#.*)?$/.test(s)) return true;
+      if (/^[A-Za-z_]\w*\s*[+*\/-]\s*[A-Za-z_]\w*\s*#/.test(s)) return true;
+      return false;
+    };
+    for (let i = 0; i < codeLines.length;) {
+      if (!pythonLine(codeLine(codeLines[i]))) { i++; continue; }
+      let end = i + 1;
+      while (end < codeLines.length) {
+        if (pythonLine(codeLine(codeLines[end]))) { end++; continue; }
+        if (!codeLine(codeLines[end]).trim() && end + 1 < codeLines.length && pythonLine(codeLine(codeLines[end + 1]))) { end += 2; continue; }
+        break;
+      }
+      const block = codeLines.slice(i, end).map(codeLine);
+      if (block.some(strongPython)) {
+        codeLines.splice(i, end - i, protect('```python\n' + block.join('\n') + '\n```'));
+        i++;
+      } else i = end;
+    }
+    text = codeLines.join('\n');
     text = text.replace(/(`+)([^\n]*?)\1/g, match => protect(match));
     text = text.replace(/!\[[^\]\n]*\]\(<[^>\n]*>\)/g, match => protect(match));
     // A pasted image may be attached to the closing delimiter of a block.
@@ -96,6 +130,16 @@
     const ignored = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'BUTTON', 'SVG']);
     const hidden = node => node.hasAttribute('hidden') || node.getAttribute('aria-hidden') === 'true' || /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important\s*)?(?:;|$)/i.test(node.getAttribute('style') || '');
     const clean = value => value.replace(/\s+/g, ' ').trim();
+    function codeLanguage(node) {
+      if (!node) return '';
+      const value = node.getAttribute('data-language') || node.getAttribute('data-lang') || '';
+      if (/^[\w+-]+$/.test(value)) return value;
+      return ((node.getAttribute('class') || '').match(/(?:^|\s)(?:language|lang)-([\w+-]+)/i) || [])[1] || '';
+    }
+    function fencedCode(content, language) {
+      const fence = '`'.repeat(Math.max(3, ...Array.from(content.matchAll(/`+/g), m => m[0].length + 1)));
+      return '\n\n' + fence + language + '\n' + content.replace(/\n+$/, '') + '\n' + fence + '\n\n';
+    }
     function formula(node) {
       const annotation = node.querySelector('annotation[encoding="application/x-tex"], annotation[encoding="application/x-latex"]');
       const math = node.matches('math') ? node : node.querySelector('math');
@@ -124,7 +168,7 @@
       if (tag === 'TABLE') return table(node);
       if (tag === 'PRE') {
         const code = node.querySelector('code');
-        const language = code && (code.className.match(/(?:language|lang)-([\w+-]+)/) || [])[1] || '';
+        const language = codeLanguage(code) || codeLanguage(node);
         const content = (code || node).textContent.replace(/\n+$/, '');
         // Some sources wrap an entire display equation in <pre><code> even
         // though it is math, not a code example. Only unwrap fully-delimited
@@ -134,8 +178,7 @@
             (/^\$\$[\s\S]+\$\$$/.test(standaloneMath) || /^\\\[[\s\S]+\\\]$/.test(standaloneMath))) {
           return '\n\n' + standaloneMath + '\n\n';
         }
-        const fence = '`'.repeat(Math.max(3, ...Array.from(content.matchAll(/`+/g), m => m[0].length + 1)));
-        return '\n\n' + fence + language + '\n' + content + '\n' + fence + '\n\n';
+        return fencedCode(content, language);
       }
       const inside = () => Array.from(node.childNodes).map(n => render(n, depth + 1)).join('');
       if (tag === 'BR') return '\n';
@@ -155,7 +198,12 @@
         }
         return '[' + alt + '：图片数据未能提取]';
       }
-      if (tag === 'CODE') { const content = node.textContent; const fence = content.includes('`') ? '``' : '`'; return fence + content + fence; }
+      if (tag === 'CODE') {
+        const content = node.textContent;
+        const language = codeLanguage(node);
+        if (content.includes('\n') || language) return fencedCode(content, language);
+        const fence = content.includes('`') ? '``' : '`'; return fence + content + fence;
+      }
       if (/^H[1-6]$/.test(tag)) return '\n\n' + '#'.repeat(Number(tag[1])) + ' ' + inside().trim() + '\n\n';
       if (tag === 'STRONG' || tag === 'B') return '**' + inside() + '**';
       if (tag === 'EM' || tag === 'I') return '*' + inside() + '*';
