@@ -5,6 +5,11 @@ if (-not $match.Success) { throw 'Cannot find heading implementation.' }
 $test = @'
 public static class HeadingTest {
   static void Check(bool ok) { if (!ok) throw new Exception("Heading test failed"); }
+  static void Pump(int milliseconds) {
+    var clock = System.Diagnostics.Stopwatch.StartNew();
+    while (clock.ElapsedMilliseconds < milliseconds) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(10); }
+  }
+  [STAThread]
   public static int Main() {
     string text = "# A\n## B\n```js\n# code\n```\n$$\n# math\n$$\n> ### quoted";
     string result;
@@ -16,6 +21,19 @@ public static class HeadingTest {
     Check(result == "###### Deep");
     Check(!HeadingLevels.TryShift("# A", -1, out result));
     Check(HeadingLevels.TryShift("### A", -1, out result) && result == "## A");
+    Check(AutoHideSettings.DelayMilliseconds(false, 3) == 0);
+    Check(AutoHideSettings.DelayMilliseconds(true, 3) == 3000);
+    Check(AutoHideSettings.DelayMilliseconds(true, -1) == 1000);
+    Check(AutoHideSettings.DelayMilliseconds(true, 99) == 30000);
+    int hides = 0;
+    using (var scheduler = new AutoHideScheduler(() => hides++)) {
+      scheduler.Arm(false, 1); Check(!scheduler.IsRunning);
+      scheduler.Arm(true, 1); Check(scheduler.IsRunning && scheduler.Interval == 1000);
+      Pump(400); scheduler.Arm(true, 2); Check(scheduler.Interval == 2000);
+      Pump(1100); Check(hides == 0 && scheduler.IsRunning);
+      Pump(1100); Check(hides == 1 && !scheduler.IsRunning);
+      scheduler.Arm(true, 1); scheduler.Cancel(); Pump(1100); Check(hides == 1);
+    }
     return 0;
   }
 }

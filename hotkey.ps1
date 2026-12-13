@@ -69,6 +69,52 @@ public static class DisplaySetup {
   }
 }
 
+public static class AutoHideSettings {
+  const string KeyPath = @"Software\InkBridge";
+  public const int DefaultSeconds = 3;
+  public static int ClampSeconds(int value) { return Math.Max(1, Math.Min(30, value)); }
+  public static int DelayMilliseconds(bool enabled, int seconds) { return enabled ? ClampSeconds(seconds) * 1000 : 0; }
+  public static void Load(out bool enabled, out int seconds) {
+    enabled = false; seconds = DefaultSeconds;
+    try {
+      using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(KeyPath)) {
+        if (key == null) return;
+        object flag = key.GetValue("HeadingAutoHide");
+        object delay = key.GetValue("HeadingAutoHideSeconds");
+        if (flag is int) enabled = (int)flag == 1;
+        if (delay is int) seconds = ClampSeconds((int)delay);
+      }
+    } catch (Exception) { }
+  }
+  public static bool Save(bool enabled, int seconds) {
+    try {
+      using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(KeyPath)) {
+        key.SetValue("HeadingAutoHide", enabled ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+        key.SetValue("HeadingAutoHideSeconds", ClampSeconds(seconds), Microsoft.Win32.RegistryValueKind.DWord);
+      }
+      return true;
+    } catch (Exception) { return false; }
+  }
+}
+
+public sealed class AutoHideScheduler : IDisposable {
+  readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+  readonly Action hide;
+  public AutoHideScheduler(Action hideAction) {
+    hide = hideAction;
+    timer.Tick += (s,e) => { timer.Stop(); hide(); };
+  }
+  public bool IsRunning { get { return timer.Enabled; } }
+  public int Interval { get { return timer.Interval; } }
+  public void Arm(bool enabled, int seconds) {
+    timer.Stop();
+    int delay = AutoHideSettings.DelayMilliseconds(enabled, seconds);
+    if (delay > 0) { timer.Interval = delay; timer.Start(); }
+  }
+  public void Cancel() { timer.Stop(); }
+  public void Dispose() { timer.Stop(); timer.Dispose(); }
+}
+
 public class HeadingPanel : Form {
   [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
   [DllImport("user32.dll")] static extern bool ReleaseCapture();
@@ -76,11 +122,15 @@ public class HeadingPanel : Form {
   readonly NumericUpDown parentLevel = new NumericUpDown();
   readonly Label status = new Label();
   readonly Label adjustment = new Label();
+  readonly CheckBox autoHide = new CheckBox();
+  readonly NumericUpDown autoHideSeconds = new NumericUpDown();
+  readonly AutoHideScheduler autoHideTimer;
   Image logo;
   string original; uint sequence; int extra; bool setting;
   protected override bool ShowWithoutActivation { get { return true; } }
   public HeadingPanel(string directory) {
-    Text = "墨桥 · 标题层级"; ClientSize = new Size(356, 272); FormBorderStyle = FormBorderStyle.None;
+    autoHideTimer = new AutoHideScheduler(() => Hide());
+    Text = "墨桥 · 标题层级"; ClientSize = new Size(356, 326); FormBorderStyle = FormBorderStyle.None;
     AutoScaleMode = AutoScaleMode.None; BackColor = Color.FromArgb(250, 248, 252); Font = new Font("Microsoft YaHei UI", 9F);
     StartPosition = FormStartPosition.Manual; TopMost = true; ShowInTaskbar = false;
     var area = Screen.PrimaryScreen.WorkingArea; Location = new System.Drawing.Point(area.Right - Width - 18, area.Bottom - Height - 18);
@@ -90,7 +140,7 @@ public class HeadingPanel : Form {
     var title = new Label { Text = "墨桥 · 标题层级", Left = 67, Top = 13, AutoSize = true, ForeColor = Color.White, BackColor = Color.Transparent, Font = new Font("Microsoft YaHei UI", 11F, FontStyle.Bold) };
     var subtitle = new Label { Text = "让补充的内容，恰好归位", Left = 68, Top = 40, AutoSize = true, ForeColor = Color.FromArgb(225, 215, 233), BackColor = Color.Transparent, Font = new Font("Microsoft YaHei UI", 9F) };
     var close = new SoftButton { Text = "×", Left = 311, Top = 16, Width = 29, Height = 29, Fill = Color.FromArgb(72, 54, 90), Ink = Color.White, Font = new Font("Microsoft YaHei UI", 13F) };
-    close.Click += (s,e) => Hide();
+    close.Click += (s,e) => { autoHideTimer.Cancel(); Hide(); };
     MouseEventHandler drag = (s,e) => { if (e.Button == MouseButtons.Left) { ReleaseCapture(); SendMessage(Handle, 0xA1, 2, 0); } };
     header.MouseDown += drag; title.MouseDown += drag; subtitle.MouseDown += drag; logoBox.MouseDown += drag;
     header.Controls.AddRange(new Control[] { logoBox, title, subtitle, close });
@@ -101,19 +151,35 @@ public class HeadingPanel : Form {
     var minus = new SoftButton { Text = "−  1 级", Left = 19, Top = 150, Width = 93, Height = 39, Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold) };
     var plus = new SoftButton { Text = "+  1 级", Left = 119, Top = 150, Width = 93, Height = 39, Fill = Color.FromArgb(112, 78, 148), Ink = Color.White, Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold) };
     adjustment.Left = 222; adjustment.Top = 160; adjustment.AutoSize = true; adjustment.ForeColor = Color.FromArgb(86, 75, 96); adjustment.Font = new Font("Microsoft YaHei UI", 9F);
-    status.Left = 20; status.Top = 207; status.Width = 318; status.Height = 44; status.ForeColor = Color.FromArgb(86, 70, 101); status.Font = new Font("Microsoft YaHei UI", 9F);
-    Controls.AddRange(new Control[] { header, label, hint, parentLevel, minus, plus, adjustment, status });
+    autoHide.Text = "调整后自动关闭"; autoHide.Left = 20; autoHide.Top = 207; autoHide.AutoSize = true;
+    autoHide.ForeColor = Color.FromArgb(49, 39, 59); autoHide.Font = new Font("Microsoft YaHei UI", 9F);
+    autoHideSeconds.Left = 216; autoHideSeconds.Top = 203; autoHideSeconds.Width = 55;
+    autoHideSeconds.Minimum = 1; autoHideSeconds.Maximum = 30; autoHideSeconds.TextAlign = HorizontalAlignment.Center;
+    autoHideSeconds.Font = new Font("Microsoft YaHei UI", 9F);
+    var secondsLabel = new Label { Text = "秒", Left = 278, Top = 207, AutoSize = true, ForeColor = Color.FromArgb(86, 75, 96), Font = new Font("Microsoft YaHei UI", 9F) };
+    status.Left = 20; status.Top = 255; status.Width = 318; status.Height = 50; status.ForeColor = Color.FromArgb(86, 70, 101); status.Font = new Font("Microsoft YaHei UI", 9F);
+    Controls.AddRange(new Control[] { header, label, hint, parentLevel, minus, plus, adjustment, autoHide, autoHideSeconds, secondsLabel, status });
     float scale; using (var graphics = Graphics.FromHwnd(IntPtr.Zero)) { scale = graphics.DpiX / 96F; }
     if (Math.Abs(scale - 1F) > 0.01F) {
       ScaleChildrenForDpi(this, scale);
-      ClientSize = new Size((int)Math.Round(356 * scale), (int)Math.Round(272 * scale));
+      ClientSize = new Size((int)Math.Round(356 * scale), (int)Math.Round(326 * scale));
       Location = new Point(area.Right - Width - 18, area.Bottom - Height - 18);
     }
     UpdateRoundRegion();
+    bool enabled; int seconds; AutoHideSettings.Load(out enabled, out seconds);
+    autoHide.Checked = enabled; autoHideSeconds.Value = seconds; autoHideSeconds.Enabled = enabled;
+    autoHide.CheckedChanged += (s,e) => {
+      autoHideTimer.Cancel(); autoHideSeconds.Enabled = autoHide.Checked;
+      if (!AutoHideSettings.Save(autoHide.Checked, (int)autoHideSeconds.Value)) status.Text = "保存设置失败，下次启动可能需要重新设置。";
+    };
+    autoHideSeconds.ValueChanged += (s,e) => {
+      autoHideTimer.Cancel();
+      if (!AutoHideSettings.Save(autoHide.Checked, (int)autoHideSeconds.Value)) status.Text = "保存设置失败，下次启动可能需要重新设置。";
+    };
     parentLevel.ValueChanged += (s,e) => { if (!setting && original != null) Apply(); };
     minus.Click += (s,e) => { extra--; if (!Apply()) extra++; };
     plus.Click += (s,e) => { extra++; if (!Apply()) extra--; };
-    FormClosing += (s,e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); } };
+    FormClosing += (s,e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; autoHideTimer.Cancel(); Hide(); } };
   }
   static void ScaleChildrenForDpi(Control parent, float factor) {
     foreach (Control child in parent.Controls) {
@@ -134,17 +200,20 @@ public class HeadingPanel : Form {
       var previous = Region; Region = new Region(shape); if (previous != null) previous.Dispose();
     }
   }
-  protected override void Dispose(bool disposing) { if (disposing && logo != null) { logo.Dispose(); logo = null; } base.Dispose(disposing); }
+  protected override void Dispose(bool disposing) { if (disposing) { autoHideTimer.Dispose(); if (logo != null) { logo.Dispose(); logo = null; } } base.Dispose(disposing); }
   public void SetContent(string text, uint clipboardSequence) {
+    autoHideTimer.Cancel();
     original = text; sequence = clipboardSequence; extra = 0; setting = true; parentLevel.Value = 0; setting = false;
     adjustment.Text = "额外调整：0"; status.Text = "0 级表示不调整，可直接粘贴。";
   }
   public void OpenPanel() {
+    autoHideTimer.Cancel();
     if (original == null) { MessageBox.Show("请先选中内容，按 Ctrl + Shift + C 转换。", "墨桥"); return; }
     if (GetClipboardSequenceNumber() != sequence) { status.Text = "剪贴板已变化，请重新复制内容。"; }
     Show(); Activate();
   }
   bool Apply() {
+    autoHideTimer.Cancel();
     if (original == null) return false;
     if (GetClipboardSequenceNumber() != sequence) { status.Text = "剪贴板已变化，请重新复制内容。"; return false; }
     string result; int offset = (int)parentLevel.Value + extra;
@@ -154,7 +223,9 @@ public class HeadingPanel : Form {
     try { Clipboard.SetText(result, TextDataFormat.UnicodeText); sequence = GetClipboardSequenceNumber(); }
     catch (Exception) { status.Text = "更新剪贴板失败，请重试。"; return false; }
     adjustment.Text = "额外调整：" + (extra > 0 ? "+" : "") + extra;
-    status.Text = "已更新，返回 Obsidian 粘贴。"; return true;
+    status.Text = "已更新，返回 Obsidian 粘贴。";
+    autoHideTimer.Arm(autoHide.Checked, (int)autoHideSeconds.Value);
+    return true;
   }
 }
 
