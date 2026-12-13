@@ -1,5 +1,50 @@
 const assert = require('node:assert/strict');
 const { convertText, convertHtml } = require('./conversion.js');
+const flatAnalogy = `用搬家来类比
+概念
+类比
+CPU 内存
+普通仓库
+GPU 显存
+高速仓库（离计算核心近，搬数据进去才能高速算）
+to('cuda')
+把货从普通仓库搬到高速仓库
+to('cpu')
+把货搬回来（比如要打印、要 numpy 操作时）
+device
+记录张量所在的位置
+注意：同一运算的张量要在同一个设备上。`;
+const analogyResult = convertText(flatAnalogy);
+assert.ok(analogyResult.startsWith('用搬家来类比\n\n| 概念 | 类比 |\n| --- | --- |\n| CPU 内存 | 普通仓库 |'));
+assert.ok(analogyResult.includes("| to('cuda') | 把货从普通仓库搬到高速仓库 |"));
+assert.ok(analogyResult.includes('| device | 记录张量所在的位置 |\n\n注意：同一运算的张量要在同一个设备上。'));
+assert.equal(convertText(analogyResult), analogyResult);
+assert.equal(convertText('概念\n类比\n猫\n动物'), '概念\n类比\n猫\n动物');
+assert.equal(convertText('说明\n第一段\n第二段\n第三段\n第四段'), '说明\n第一段\n第二段\n第三段\n第四段');
+assert.equal(convertText('```text\n' + flatAnalogy + '\n```'), '```text\n' + flatAnalogy + '\n```');
+const hardBreakAnalogy = `用搬家来类比
+概念
+类比
+CPU 内存
+普通仓库
+GPU 显存
+高速仓库
+device
+记录设备
+⚠️ 注意：混合设备无法运算
+举例：
+\`\`\`python
+x = torch.tensor([1])
+\`\`\`
+公式 \\(x^2\\)`.split('\n').map(line => line + '\\').join('\n');
+const fixedHardBreak = convertText(hardBreakAnalogy);
+assert.ok(fixedHardBreak.includes('| CPU 内存 | 普通仓库 |\n| GPU 显存 | 高速仓库 |\n| device | 记录设备 |\n\n⚠️ 注意：'));
+assert.ok(fixedHardBreak.includes('```python\nx = torch.tensor([1])\n```'));
+assert.ok(fixedHardBreak.includes('公式 $x^2$'));
+assert.equal(convertText(fixedHardBreak), fixedHardBreak);
+const literalLatexBreak = flatAnalogy + '\n公式：\n\\[\na\\\\\n b\n\\]';
+const wrappedLatexBreak = literalLatexBreak.split('\n').map(line => line + '\\').join('\n');
+assert.ok(convertText(wrappedLatexBreak).includes('a\\\\\n b'));
 const yuanbaoCode = `device 是干嘛的
 import torch
 
@@ -152,6 +197,11 @@ const { DOMParser } = require('linkedom');
 global.DOMParser = class {
   parseFromString(html) { return new DOMParser().parseFromString('<html><body>' + html + '</body></html>', 'text/html'); }
 };
+const flatHtml = flatAnalogy.split('\n').map(line => '<p>' + line + '</p>').join('');
+assert.ok(convertHtml(flatHtml, '').includes("| to('cuda') | 把货从普通仓库搬到高速仓库 |"));
+assert.ok(convertHtml(flatHtml, '').includes('注意：同一运算的张量要在同一个设备上。'));
+assert.equal(convertHtml('<table><tbody><!--StartFragment--><tr><th>概念</th><th>类比</th></tr><tr><td>CPU</td><td>仓库</td></tr><!--EndFragment--></tbody></table>', ''), '| 概念 | 类比 |\n| --- | --- |\n| CPU | 仓库 |');
+assert.equal(convertHtml('<!--StartFragment--><td>CPU</td><td>仓库</td><!--EndFragment-->', ''), '| CPU | 仓库 |\n| --- | --- |');
 const copiedHtml = '<div>' + bracketAligned.replace(/\n/g, '<br>') + '</div>';
 const copiedHtmlResult = convertHtml(copiedHtml, '');
 assert.equal((copiedHtmlResult.match(/\$\$/g) || []).length, 2);

@@ -6,7 +6,13 @@ const { DOMParser: LinkeDOMParser } = require('linkedom');
 global.DOMParser = class {
   parseFromString(html) {
     const fragment = html.match(/<!--StartFragment-->([\s\S]*?)<!--EndFragment-->/i);
-    return new LinkeDOMParser().parseFromString('<!doctype html><html><body>' + (fragment ? fragment[1] : html) + '</body></html>', 'text/html');
+    let body = fragment ? fragment[1] : html;
+    // Windows clipboard selections can start inside a table. Restore the
+    // omitted ancestors before parsing, including on the image-processing path.
+    if (/^\s*<(?:td|th)(?=[\s>])/i.test(body)) body = '<table><tbody><tr>' + body + '</tr></tbody></table>';
+    else if (/^\s*<tr(?=[\s>])/i.test(body)) body = '<table><tbody>' + body + '</tbody></table>';
+    else if (/^\s*<(?:thead|tbody|tfoot)(?=[\s>])/i.test(body)) body = '<table>' + body + '</table>';
+    return new LinkeDOMParser().parseFromString('<!doctype html><html><body>' + body + '</body></html>', 'text/html');
   }
 };
 const { convertText, convertHtml } = require('./conversion.js');

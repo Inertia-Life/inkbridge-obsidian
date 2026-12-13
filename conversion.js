@@ -7,6 +7,17 @@
   // Leave existing code and math untouched while translating common LaTeX delimiters.
   function convertText(input) {
     let text = String(input || '').replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
+    // Some Yuanbao clipboard exports append one Markdown hard-break slash to
+    // every line, including table cells and code fences. Remove exactly one
+    // only for the known flattened analogy table with a pervasive suffix.
+    const initialLines = text.split('\n');
+    const meaningful = initialLines.filter(line => line.trim());
+    const withoutBreak = line => line.replace(/\\([ \t]*)$/, '$1');
+    if (meaningful.length >= 8 && meaningful.filter(line => /\\\s*$/.test(line)).length / meaningful.length >= 0.8 &&
+        meaningful.some(line => withoutBreak(line).trim() === '概念') &&
+        meaningful.some(line => withoutBreak(line).trim() === '类比')) {
+      text = initialLines.map(withoutBreak).join('\n');
+    }
     // A line containing only '=' can be mistaken for a Markdown heading
     // underline by Obsidian's outline, even inside display math.
     const safeDisplayMath = math => math.trim()
@@ -20,6 +31,43 @@
       if (!language.trim() && (/^\$\$[\s\S]+\$\$$/.test(value) || /^\\\[[\s\S]+\\\]$/.test(value))) return prefix + '\n' + value + '\n';
       return prefix + protect(match.slice(prefix.length));
     });
+    // Yuanbao can put each cell of a two-column analogy table on its own
+    // line, losing all table markup in the clipboard. Only reconstruct this
+    // distinctive header, and require at least two plausible term/value rows.
+    // Never infer arbitrary alternating prose as a table.
+    {
+      const sourceLines = text.split('\n');
+      const header = value => value.trim().replace(/^(?:\*\*|__)(.*?)(?:\*\*|__)$/, '$1').trim();
+      const next = index => { while (index < sourceLines.length && !sourceLines[index].trim()) index++; return index; };
+      const term = value => {
+        const s = header(value).replace(/^`(.*)`$/, '$1');
+        return s.length > 0 && s.length <= 24 && !/[，。！？：；、|\n]/.test(s) &&
+          !/^(?:⚠️?\s*)?(?:注意|提示|总结|小结|例如|解释|说明|备注|拓展|补充)/.test(s) &&
+          !/^(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|\$\$|\u0000)/.test(s);
+      };
+      const cell = value => value.trim().replace(/(\\*)\|/g, (_, slashes) => slashes + (slashes.length % 2 ? '' : '\\') + '|');
+      for (let i = 0; i < sourceLines.length; i++) {
+        if (header(sourceLines[i]) !== '概念') continue;
+        const second = next(i + 1);
+        if (second >= sourceLines.length || header(sourceLines[second]) !== '类比') continue;
+        let cursor = next(second + 1), end = second;
+        const rows = [];
+        while (cursor < sourceLines.length && term(sourceLines[cursor])) {
+          const valueIndex = next(cursor + 1);
+          if (valueIndex >= sourceLines.length || !sourceLines[valueIndex].trim() ||
+              /^(?:#{1,6}\s|\u0000|\$\$)/.test(sourceLines[valueIndex].trim())) break;
+          rows.push([sourceLines[cursor], sourceLines[valueIndex]]);
+          end = valueIndex;
+          cursor = next(valueIndex + 1);
+        }
+        if (rows.length < 2) continue;
+        const table = ['| 概念 | 类比 |', '| --- | --- |', ...rows.map(row => '| ' + row.map(cell).join(' | ') + ' |')].join('\n');
+        const before = i > 0 && sourceLines[i - 1].trim() ? '\n' : '';
+        const after = end + 1 < sourceLines.length && sourceLines[end + 1].trim() ? '\n' : '';
+        sourceLines.splice(i, end - i + 1, before + table + after);
+      }
+      text = sourceLines.join('\n');
+    }
     // Some sources copy Python as plain text without code-block markers.
     // Only fence runs with a recognisable Python/PyTorch signal; ambiguous
     // prose and isolated mathematical assignments remain untouched.
@@ -126,7 +174,16 @@
     if (typeof DOMParser === 'undefined') return convertText(fallback || '');
     const source = String(html || '');
     const fragment = source.match(/<!--\s*StartFragment\s*-->([\s\S]*?)<!--\s*EndFragment\s*-->/i);
-    const doc = new DOMParser().parseFromString(fragment ? fragment[1] : source, 'text/html');
+    let selected = fragment ? fragment[1] : source;
+    // Clipboard fragment boundaries can sit inside a table; HTML parsers
+    // otherwise discard bare row/cell tags before we can see their structure.
+    const trimmed = selected.trim();
+    if (/^<tr(?:\s|>)/i.test(trimmed) && /<\/tr\s*>\s*$/i.test(trimmed)) {
+      selected = '<table><tbody>' + selected + '</tbody></table>';
+    } else if (/^<t[dh](?:\s|>)/i.test(trimmed) && /<\/t[dh]\s*>\s*$/i.test(trimmed)) {
+      selected = '<table><tbody><tr>' + selected + '</tr></tbody></table>';
+    }
+    const doc = new DOMParser().parseFromString(selected, 'text/html');
     const ignored = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'BUTTON', 'SVG']);
     const hidden = node => node.hasAttribute('hidden') || node.getAttribute('aria-hidden') === 'true' || /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important\s*)?(?:;|$)/i.test(node.getAttribute('style') || '');
     const clean = value => value.replace(/\s+/g, ' ').trim();
