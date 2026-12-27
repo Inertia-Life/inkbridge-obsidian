@@ -21,6 +21,17 @@ public static class HeadingTest {
     Check(result == "###### Deep");
     Check(!HeadingLevels.TryShift("# A", -1, out result));
     Check(HeadingLevels.TryShift("### A", -1, out result) && result == "## A");
+    string nested = "## A\n## B\n## C\n#### D\n#### E\n```\n# code\n```\n$$\n# math\n$$";
+    Check(HeadingLevels.TryPlace(nested, 3, 0, out result));
+    Check(result == "#### A\n#### B\n#### C\n###### D\n###### E\n```\n# code\n```\n$$\n# math\n$$");
+    Check(HeadingLevels.TryPlace(nested, 3, -1, out result) && result.StartsWith("### A\n### B\n### C\n##### D"));
+    Check(!HeadingLevels.TryPlace(nested, 3, 1, out result) && result == nested);
+    Check(HeadingLevels.TryPlace("#### A\n##### B", 1, 0, out result) && result == "## A\n### B");
+    Check(HeadingLevels.TryPlace("### A", 0, 1, out result) && result == "#### A");
+    Check(HeadingLevels.TryPlace("### A", 0, 0, out result) && result == "### A");
+    Check(HeadingLevels.TryPlace("plain\n```\n# code\n```", 5, 0, out result) && result == "plain\n```\n# code\n```");
+    Check(!HeadingLevels.HasHeadings("plain\n```\n# code\n```\n$$\n# math\n$$"));
+    Check(HeadingLevels.HasHeadings("```\n# code\n```\n> ## title"));
     Check(AutoHideSettings.DelayMilliseconds(false, 3) == 0);
     Check(AutoHideSettings.DelayMilliseconds(true, 3) == 3000);
     Check(AutoHideSettings.DelayMilliseconds(true, -1) == 1000);

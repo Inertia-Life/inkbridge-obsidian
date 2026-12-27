@@ -15,8 +15,8 @@ using System.Windows.Forms;
 using System.Web.Script.Serialization;
 
 public static class HeadingLevels {
-  public static bool TryShift(string source, int offset, out string result) {
-    var lines = source.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+  static System.Collections.Generic.List<int> FindHeadings(string[] lines) {
+    var headings = new System.Collections.Generic.List<int>();
     string fence = null; bool math = false;
     for (int i = 0; i < lines.Length; i++) {
       var f = Regex.Match(lines[i], @"^\s{0,3}(`{3,}|~{3,})");
@@ -31,11 +31,37 @@ public static class HeadingLevels {
       if (math) continue;
       var h = Regex.Match(lines[i], @"^( {0,3}(?:>\s?)*)(#{1,6})(\s+|$)");
       if (!h.Success) continue;
+      headings.Add(i);
+    }
+    return headings;
+  }
+  static bool ShiftLines(string source, string[] lines, System.Collections.Generic.List<int> headings, int offset, out string result) {
+    foreach (int i in headings) {
+      var h = Regex.Match(lines[i], @"^( {0,3}(?:>\s?)*)(#{1,6})(\s+|$)");
       int level = h.Groups[2].Length + offset;
       if (level < 1 || level > 6) { result = source; return false; }
       lines[i] = h.Groups[1].Value + new string('#', level) + lines[i].Substring(h.Groups[1].Length + h.Groups[2].Length);
     }
     result = String.Join("\n", lines); return true;
+  }
+  public static bool TryShift(string source, int offset, out string result) {
+    var lines = source.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+    return ShiftLines(source, lines, FindHeadings(lines), offset, out result);
+  }
+  public static bool HasHeadings(string source) {
+    return FindHeadings(source.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')).Count > 0;
+  }
+  public static bool TryPlace(string source, int parentLevel, int extra, out string result) {
+    var lines = source.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+    var headings = FindHeadings(lines);
+    int highest = 7;
+    foreach (int i in headings) {
+      var h = Regex.Match(lines[i], @"^( {0,3}(?:>\s?)*)(#{1,6})(\s+|$)");
+      highest = Math.Min(highest, h.Groups[2].Length);
+    }
+    // Zero means keep the original levels; nonzero selects a parent level.
+    int offset = (parentLevel == 0 || headings.Count == 0 ? 0 : parentLevel + 1 - highest) + extra;
+    return ShiftLines(source, lines, headings, offset, out result);
   }
 }
 
@@ -126,7 +152,7 @@ public class HeadingPanel : Form {
   readonly NumericUpDown autoHideSeconds = new NumericUpDown();
   readonly AutoHideScheduler autoHideTimer;
   Image logo;
-  string original; uint sequence; int extra; bool setting;
+  string original; uint sequence; int extra; int lastParent; bool setting;
   protected override bool ShowWithoutActivation { get { return true; } }
   public HeadingPanel(string directory) {
     autoHideTimer = new AutoHideScheduler(() => Hide());
@@ -145,7 +171,7 @@ public class HeadingPanel : Form {
     header.MouseDown += drag; title.MouseDown += drag; subtitle.MouseDown += drag; logoBox.MouseDown += drag;
     header.Controls.AddRange(new Control[] { logoBox, title, subtitle, close });
     var label = new Label { Text = "放在第几级标题下？", Left = 19, Top = 87, AutoSize = true, ForeColor = Color.FromArgb(49, 39, 59), Font = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold) };
-    var hint = new Label { Text = "例如填 2：原一级标题变为三级", Left = 20, Top = 116, AutoSize = true, ForeColor = Color.FromArgb(86, 75, 96), Font = new Font("Microsoft YaHei UI", 9F) };
+    var hint = new Label { Text = "填 2：最高级标题变为三级", Left = 20, Top = 116, AutoSize = true, ForeColor = Color.FromArgb(86, 75, 96), Font = new Font("Microsoft YaHei UI", 9F) };
     parentLevel.Left = 271; parentLevel.Top = 89; parentLevel.Width = 62; parentLevel.Height = 31; parentLevel.Minimum = 0; parentLevel.Maximum = 5;
     parentLevel.Font = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold); parentLevel.ForeColor = Color.FromArgb(86, 55, 119); parentLevel.TextAlign = HorizontalAlignment.Center;
     var minus = new SoftButton { Text = "−  1 级", Left = 19, Top = 150, Width = 93, Height = 39, Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold) };
@@ -176,7 +202,11 @@ public class HeadingPanel : Form {
       autoHideTimer.Cancel();
       if (!AutoHideSettings.Save(autoHide.Checked, (int)autoHideSeconds.Value)) status.Text = "保存设置失败，下次启动可能需要重新设置。";
     };
-    parentLevel.ValueChanged += (s,e) => { if (!setting && original != null) Apply(); };
+    parentLevel.ValueChanged += (s,e) => {
+      if (setting || original == null) return;
+      if (Apply()) lastParent = (int)parentLevel.Value;
+      else { setting = true; parentLevel.Value = lastParent; setting = false; }
+    };
     minus.Click += (s,e) => { extra--; if (!Apply()) extra++; };
     plus.Click += (s,e) => { extra++; if (!Apply()) extra--; };
     FormClosing += (s,e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; autoHideTimer.Cancel(); Hide(); } };
@@ -203,7 +233,7 @@ public class HeadingPanel : Form {
   protected override void Dispose(bool disposing) { if (disposing) { autoHideTimer.Dispose(); if (logo != null) { logo.Dispose(); logo = null; } } base.Dispose(disposing); }
   public void SetContent(string text, uint clipboardSequence) {
     autoHideTimer.Cancel();
-    original = text; sequence = clipboardSequence; extra = 0; setting = true; parentLevel.Value = 0; setting = false;
+    original = text; sequence = clipboardSequence; extra = 0; lastParent = 0; setting = true; parentLevel.Value = 0; setting = false;
     adjustment.Text = "额外调整：0"; status.Text = "0 级表示不调整，可直接粘贴。";
   }
   public void OpenPanel() {
@@ -216,8 +246,9 @@ public class HeadingPanel : Form {
     autoHideTimer.Cancel();
     if (original == null) return false;
     if (GetClipboardSequenceNumber() != sequence) { status.Text = "剪贴板已变化，请重新复制内容。"; return false; }
-    string result; int offset = (int)parentLevel.Value + extra;
-    if (!HeadingLevels.TryShift(original, offset, out result)) {
+    if (!HeadingLevels.HasHeadings(original)) { status.Text = "这段内容没有可调整的标题。"; return false; }
+    string result;
+    if (!HeadingLevels.TryPlace(original, (int)parentLevel.Value, extra, out result)) {
       status.Text = "标题超出 1–6 级，请减小调整。"; return false;
     }
     try { Clipboard.SetText(result, TextDataFormat.UnicodeText); sequence = GetClipboardSequenceNumber(); }
